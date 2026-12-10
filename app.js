@@ -53,8 +53,8 @@ const nets = {}; // each solid keeps its layout while the page is open
 let net;
 let amount = 0; // 0 is flat, 1 is the folded solid
 // What a pressed pointer is doing: dragging a branch of faces,
-// {type: 'drag', pointerId, face, branch, grab, pos, pointer, targets}, or
-// turning the folded solid, {type: 'turn', pointerId, x, y}.
+// {type: 'drag', pointerId, face, branch, grab, pos, pointer, targets, angle, ghost},
+// or turning the folded solid, {type: 'turn', pointerId, x, y}.
 let gesture = null;
 let glue = null; // the pair of edges under the pointer
 let spin = NO_SPIN; // how the folded solid has been turned
@@ -89,6 +89,9 @@ function element(name, attributes, parent) {
   parent.appendChild(node);
   return node;
 }
+
+const scene = element('g', {}, board);
+const held = element('g', {}, board);
 
 const scaled = points => points.map(([x, y]) => ({ x: x * SCALE, y: y * SCALE }));
 
@@ -126,8 +129,7 @@ function fontSize(points) {
   return Math.round(Math.min(42, 0.97 * clearance));
 }
 
-// The flat net as a standalone SVG document, for downloading. With `plain`,
-// only the edges are drawn.
+// The flat net as a standalone SVG document, for downloading. With `plain`, only the edges are drawn.
 function netSvg(net, { plain = false } = {}) {
   const margin = 10;
   const faces = net.faces.map(f => ({ ...f, points: f.points.map(p => p.map(c => c * SCALE)) }));
@@ -151,10 +153,10 @@ ${shapes.join('\n')}
 `;
 }
 
-function drawFace(face, points, turn, className) {
+function drawFace(face, points, turn, className, parent = scene) {
   const angle = labelAngle(net.solid, face, turn);
   const size = labelSize(net.faces[face].points);
-  const g = element('g', { class: `face ${className}`, 'data-face': face }, board);
+  const g = element('g', { class: `face ${className}`, 'data-face': face }, parent);
   element('polygon', { points: pointList(points), fill: faceColor(face) }, g);
   const c = center(points);
   const label = element('text', {
@@ -186,8 +188,7 @@ function setView(box) {
   applyView(box);
 }
 
-// Glides to the box. CSS transitions cannot animate a viewBox, so this is done
-// frame by frame.
+// Glides to the box. CSS transitions cannot animate a viewBox, so this is done frame by frame.
 function zoomTo(box) {
   stopZooming?.();
   const { x, y, width, height } = board.viewBox.baseVal;
@@ -264,7 +265,7 @@ function renderFolded() {
     // avoids glitches from drawing in order of depth.
     if (inside && amount === 1) continue;
 
-    const g = element('g', { class: 'face' }, board);
+    const g = element('g', { class: 'face' }, scene);
     element('polygon', { points: pointList(points), fill: faceColor(i, inside ? 55 : 74) }, g);
     if (inside) continue;
     const label = element('text', {
@@ -298,12 +299,13 @@ function hoveredTarget(drag) {
 }
 
 function render() {
-  board.replaceChildren();
+  scene.replaceChildren();
+  const drag = dragged();
+  if (!drag) held.replaceChildren();
   if (amount > 0) {
     renderFolded();
     return;
   }
-  const drag = dragged();
   const middle = middleFace(net);
   net.faces.forEach((f, i) => {
     if (drag?.branch.includes(i)) return;
@@ -312,7 +314,7 @@ function render() {
   if (!drag) {
     for (const edge of glue ?? []) {
       const [a, b] = sideEnds(edge);
-      element('line', { class: 'glue', x1: a.x, y1: a.y, x2: b.x, y2: b.y }, board);
+      element('line', { class: 'glue', x1: a.x, y1: a.y, x2: b.x, y2: b.y }, scene);
     }
     return;
   }
@@ -324,14 +326,32 @@ function render() {
     for (const [i, f] of hovered.moved) drawFace(i, scaled(f.points), f.turn, 'preview');
   }
   for (const t of drag.targets) {
-    element('polygon', { class: 'target', points: pointList(scaled(t.points)) }, board);
+    element('polygon', { class: 'target', points: pointList(scaled(t.points)) }, scene);
   }
+  renderGhost(drag, hovered);
+}
+
+// Not rebuilt on each render, or the CSS transition would be lost.
+function renderGhost(drag, hovered) {
+  drag.ghost ??= buildGhost(drag);
+  const { outer, inner } = drag.ghost;
+  outer.setAttribute('transform', `translate(${drag.pos.x + drag.grab.x} ${drag.pos.y + drag.grab.y})`);
+  const goal = hovered ? hovered.moved.get(drag.face).turn - net.faces[drag.face].turn : 0;
+  drag.angle += Math.atan2(Math.sin(goal - drag.angle), Math.cos(goal - drag.angle));
+  inner.style.transform = `rotate(${drag.angle}rad)`;
+}
+
+function buildGhost(drag) {
+  held.replaceChildren();
+  const outer = element('g', {}, held);
+  const inner = element('g', { class: 'ghost' }, outer);
   const c = center(scaled(net.faces[drag.face].points));
+  const origin = { x: c.x + drag.grab.x, y: c.y + drag.grab.y };
   for (const i of drag.branch) {
-    const shifted = scaled(net.faces[i].points)
-      .map(p => ({ x: p.x - c.x + drag.pos.x, y: p.y - c.y + drag.pos.y }));
-    drawFace(i, shifted, net.faces[i].turn, 'dragging');
+    const around = scaled(net.faces[i].points).map(p => ({ x: p.x - origin.x, y: p.y - origin.y }));
+    drawFace(i, around, net.faces[i].turn, 'dragging', inner);
   }
+  return { outer, inner };
 }
 
 // The two ends of one side of a face in the flat net.
@@ -537,6 +557,7 @@ board.addEventListener('pointerdown', event => {
     pos: dragPosition(event, grab),
     pointer: { clientX: event.clientX, clientY: event.clientY },
     targets: [home(face), ...dropTargets(net, face)],
+    angle: 0,
   };
   // Capture on the board, which survives re-rendering, so that a release
   // outside the window still reaches us.

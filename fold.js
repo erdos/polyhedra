@@ -51,8 +51,7 @@ const PHI = (1 + Math.sqrt(5)) / 2;
 const ROOT2 = Math.sqrt(2);
 const TRIBONACCI = (1 + Math.cbrt(19 + 3 * Math.sqrt(33)) + Math.cbrt(19 - 3 * Math.sqrt(33))) / 3;
 
-// Corner coordinates are built from a few base points by permuting coordinates
-// and changing signs.
+// Corner coordinates are built from a few base points by permuting coordinates and changing signs.
 const cyclic = ([a, b, c]) => [[a, b, c], [b, c, a], [c, a, b]];
 const swapped = ([a, b, c]) => cyclic([b, a, c]); // the odd permutations
 const permutations = p => [...cyclic(p), ...swapped(p)];
@@ -381,9 +380,8 @@ function branch(net, face) {
 
 // Where the branch at `face` may be re-hung: joined along any other edge it
 // shares on the solid with the rest of the net, as long as nothing overlaps.
-// `via` is the face of the branch that gets hinged to face `onto`, in place of
-// the hinge `replaces`; `points` and `turn` are where `face` itself ends up, and
-// `moved` the whole branch.
+// `via` is the face of the branch that gets hinged to face `onto`, in place of the hinge
+// `replaces`; `points` and `turn` are where `face` itself ends up, and `moved` the whole branch.
 function dropTargets(net, face) {
   const solid = SOLIDS[net.solid];
   const moving = branch(net, face);
@@ -420,8 +418,7 @@ function applyTarget(net, { onto, via, replaces, moved }) {
   };
 }
 
-// The net with the branch at `face` re-hung so that `via` joins `onto`, or null
-// if that is not allowed.
+// The net with the branch at `face` re-hung so that `via` joins `onto`, or null if that is not allowed.
 function moveFace(net, face, onto, via = face) {
   const target = dropTargets(net, face).find(t => t.onto === onto && t.via === via);
   return target ? applyTarget(net, target) : null;
