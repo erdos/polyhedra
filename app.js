@@ -340,6 +340,30 @@ function hoveredTarget(drag) {
     .sort((a, b) => offCenter(a) - offCenter(b))[0];
 }
 
+function renderDrag(drag) {
+  if (!drag.preview) {
+    scene.replaceChildren();
+    const middle = middleFace(net);
+    net.faces.forEach((f, i) => {
+      if (!drag.branch.includes(i)) drawFace(i, scaled(f.points), f.turn, i === middle ? '' : 'draggable');
+    });
+    drag.preview = element('g', {}, scene);
+    drag.hovered = null;
+    for (const t of drag.targets) {
+      element('polygon', { class: 'target', points: pointList(scaled(t.points)) }, scene);
+    }
+  }
+  const hovered = hoveredTarget(drag) ?? null;
+  if (hovered !== drag.hovered) {
+    drag.hovered = hovered;
+    drag.preview.replaceChildren();
+    if (hovered) {
+      for (const [i, f] of hovered.moved) drawFace(i, scaled(f.points), f.turn, 'preview', drag.preview);
+    }
+  }
+  renderGhost(drag, hovered);
+}
+
 function render() {
   const drag = dragged();
   if (!drag) held.replaceChildren();
@@ -348,30 +372,19 @@ function render() {
     return;
   }
   foldedNodes = null;
+  if (drag) {
+    renderDrag(drag);
+    return;
+  }
   scene.replaceChildren();
   const middle = middleFace(net);
   net.faces.forEach((f, i) => {
-    if (drag?.branch.includes(i)) return;
     drawFace(i, scaled(f.points), f.turn, i === middle ? '' : 'draggable');
   });
-  if (!drag) {
-    for (const edge of glue ?? []) {
-      const [a, b] = sideEnds(edge);
-      element('line', { class: 'glue', x1: a.x, y1: a.y, x2: b.x, y2: b.y }, scene);
-    }
-    return;
+  for (const edge of glue ?? []) {
+    const [a, b] = sideEnds(edge);
+    element('line', { class: 'glue', x1: a.x, y1: a.y, x2: b.x, y2: b.y }, scene);
   }
-
-  const hovered = hoveredTarget(drag);
-  // Each dashed spot is where the grabbed face can go; the one under the pointer
-  // also shows where the rest of its branch would end up.
-  if (hovered) {
-    for (const [i, f] of hovered.moved) drawFace(i, scaled(f.points), f.turn, 'preview');
-  }
-  for (const t of drag.targets) {
-    element('polygon', { class: 'target', points: pointList(scaled(t.points)) }, scene);
-  }
-  renderGhost(drag, hovered);
 }
 
 // Not rebuilt on each render, or the CSS transition would be lost.
