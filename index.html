@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polyhedron nets</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font-family: system-ui, sans-serif; background: radial-gradient(circle at center, #fbfbf9, #e6e6e1); color: #222; }
+  p { margin: 0; padding: 8px 12px; text-align: center; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 12px 12px 0; }
+  select, button { font: inherit; padding: 6px 12px; border: 1px solid #888; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; max-width: 100%; }
+  .fold { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px; }
+  .fold input { width: min(50%, 420px); }
+  #play { min-width: 5.5em; }
+  .turnable { cursor: grab; }
+  .turnable:active { cursor: grabbing; }
+  .fold output { min-width: 3.5em; }
+  .glue { stroke: #d6006c; stroke-width: 6px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+  /* Lets clicks through to the board except on the button. */
+  .side { position: fixed; left: 12px; bottom: 72px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; pointer-events: none; }
+  .side button, .side label { pointer-events: auto; font-size: 14px; }
+  .side label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  /* Edges only, for printing. */
+  .plain .face polygon { fill: #fff; }
+  .plain .face text { display: none; }
+  #info { padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px; background: rgb(255 255 255 / 0.85); font-size: 14px; }
+  #info p { padding: 1px 0; text-align: left; }
+  @media (max-width: 700px) { .side { position: static; align-self: center; margin-top: 4px; } }
+  #board { flex: 1; min-height: 0; width: 100%; touch-action: none; user-select: none; }
+  .face polygon { stroke: #222; stroke-width: 2; stroke-linejoin: round; }
+  .face text { font-weight: 600; text-anchor: middle; text-decoration: underline; dominant-baseline: central; fill: #222; }
+  .draggable { cursor: grab; }
+  .dragging { cursor: grabbing; opacity: 0.85; }
+  .target { fill: none; stroke: #555; stroke-width: 3; stroke-dasharray: 10 8; }
+  .preview { opacity: 0.5; }
+</style>
+</head>
+<body>
+<nav><select id="solids" aria-label="Solid"></select><button id="random" type="button">Random net</button></nav>
+<p id="hint">Drag a face, with all that hangs from it, onto a dashed spot. Point at an edge to see what it glues to.</p>
+<div class="side">
+  <aside id="info" aria-label="About this solid"></aside>
+  <button id="download" type="button">Download SVG</button>
+  <label><input id="colored" type="checkbox" checked autocomplete="off"> Colors and numbers</label>
+</div>
+<svg id="board" preserveAspectRatio="xMidYMid meet"></svg>
+<div class="fold">
+  <button id="play" type="button">Play</button>
+  <label for="fold">Fold</label>
+  <input id="fold" type="range" min="0" max="100" value="0" autocomplete="off">
+  <output id="amount">0%</output>
+</div>
+<script src="johnson.js"></script>
+<script src="fold.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

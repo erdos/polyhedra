@@ -1,0 +1,625 @@
+// Drawing and mouse handling. All geometry lives in fold.js.
+
+// Rotating the folded solid. A spin is a unit quaternion [w, x, y, z] in screen
+// axes: x right, y down, z away from the viewer.
+
+const NO_SPIN = [1, 0, 0, 0];
+const RADIANS_PER_PIXEL = 0.01;
+
+// The spin after dragging by (dx, dy) pixels: the front of the solid follows the pointer.
+function dragSpin(spin, dx, dy) {
+  const distance = Math.hypot(dx, dy);
+  if (!distance) return spin;
+  const half = distance * RADIANS_PER_PIXEL / 2;
+  const s = Math.sin(half) / distance;
+  const [a, b, c, d] = [Math.cos(half), dy * s, -dx * s, 0];
+  const [w, x, y, z] = spin;
+  const product = [
+    a * w - b * x - c * y - d * z,
+    a * x + b * w + c * z - d * y,
+    a * y - b * z + c * w + d * x,
+    a * z + b * y - c * x + d * w,
+  ];
+  const length = Math.hypot(...product); // stops rounding errors from adding up
+  return product.map(v => v / length);
+}
+
+// A function that turns vectors by the given fraction of the spin.
+function spinner([w, x, y, z], fraction = 1) {
+  const sine = Math.hypot(x, y, z);
+  if (!sine) return v => v;
+  // Of the two ways round, take the shorter one.
+  const sign = w < 0 ? -1 : 1;
+  const angle = 2 * Math.atan2(sine, sign * w) * fraction;
+  return rotation([x, y, z].map(c => sign * c / sine), angle);
+}
+
+const SCALE = 100; // board units per edge length
+const MARGIN = 0.25 * SCALE;
+
+const board = document.getElementById('board');
+const menu = document.getElementById('solids');
+const slider = document.getElementById('fold');
+const amountLabel = document.getElementById('amount');
+const hint = document.getElementById('hint');
+const info = document.getElementById('info');
+const download = document.getElementById('download');
+const colored = document.getElementById('colored');
+const random = document.getElementById('random');
+const play = document.getElementById('play');
+const PLAY_TIME = 2500; // milliseconds to fold all the way
+const ZOOM_TIME = 300;
+const nets = {}; // each solid keeps its layout while the page is open
+let net;
+let amount = 0; // 0 is flat, 1 is the folded solid
+// What a pressed pointer is doing: dragging a branch of faces,
+// {type: 'drag', pointerId, face, branch, grab, pos, pointer, targets}, or
+// turning the folded solid, {type: 'turn', pointerId, x, y}.
+let gesture = null;
+let glue = null; // the pair of edges under the pointer
+let spin = NO_SPIN; // how the folded solid has been turned
+let stopPlaying = null; // cancels the folding animation while it runs
+let stopZooming = null; // cancels the latest zoom
+
+const dragged = () => (gesture?.type === 'drag' ? gesture : null);
+
+// Forgets what the pointer was doing or pointing at.
+function resetGesture() {
+  gesture = null;
+  glue = null;
+}
+
+// Calls `onFrame` on every animation frame with the fraction of `duration` that
+// has passed, ending with exactly 1. Returns a function that cancels it.
+function animate(duration, onFrame) {
+  let began, frame;
+  const step = time => {
+    began ??= time;
+    const t = Math.min(1, (time - began) / duration);
+    if (t < 1) frame = requestAnimationFrame(step);
+    onFrame(t);
+  };
+  frame = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(frame);
+}
+
+function element(name, attributes, parent) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  parent.appendChild(node);
+  return node;
+}
+
+const scaled = points => points.map(([x, y]) => ({ x: x * SCALE, y: y * SCALE }));
+
+// The centroid of points given as {x, y}.
+function center(points) {
+  const [x, y] = centroid(points.map(p => [p.x, p.y]));
+  return { x, y };
+}
+
+// Is `p` inside the convex polygon?
+function contains(points, p) {
+  const sides = points.map((a, i) => {
+    const b = points[(i + 1) % points.length];
+    return Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+  });
+  return !(sides.includes(1) && sides.includes(-1));
+}
+
+const pointList = points => points.map(p => `${p.x},${p.y}`).join(' ');
+
+const labelSize = points => fontSize(points.map(([x, y]) => [x * SCALE, y * SCALE]));
+
+// Golden-angle hue steps keep neighboring numbers clearly different.
+const faceColor = (face, light = 74) => `hsl(${(face * 137.5) % 360}, 70%, ${light}%)`;
+
+// A size for the number that fits inside the face, from the distance between its
+// middle and the nearest side. Points are in board units.
+function fontSize(points) {
+  const middle = centroid(points);
+  const clearance = Math.min(...points.map((a, i) => {
+    const b = points[(i + 1) % points.length];
+    const cross = (b[0] - a[0]) * (middle[1] - a[1]) - (b[1] - a[1]) * (middle[0] - a[0]);
+    return Math.abs(cross) / distance(a, b);
+  }));
+  return Math.round(Math.min(42, 0.97 * clearance));
+}
+
+// The flat net as a standalone SVG document, for downloading. With `plain`,
+// only the edges are drawn.
+function netSvg(net, { plain = false } = {}) {
+  const margin = 10;
+  const faces = net.faces.map(f => ({ ...f, points: f.points.map(p => p.map(c => c * SCALE)) }));
+  const box = bounds(faces.flatMap(f => f.points));
+  const left = box.left - margin, top = box.top - margin;
+  const width = box.right + margin - left, height = box.bottom + margin - top;
+  const round = v => Number(v.toFixed(3));
+
+  const shapes = faces.map(({ points, turn }, i) => {
+    const middle = centroid(points).map(round);
+    const corners = points.map(p => p.map(round).join(',')).join(' ');
+    const outline = `  <polygon points="${corners}" fill="${plain ? 'none' : faceColor(i)}" stroke="#222" stroke-width="2" stroke-linejoin="round"/>`;
+    if (plain) return outline;
+    return `${outline}
+  <text transform="translate(${middle.join(' ')}) rotate(${round(labelAngle(net.solid, i, turn) * 180 / Math.PI)})" font-family="sans-serif" font-size="${fontSize(points)}" font-weight="600" text-anchor="middle" dominant-baseline="central" text-decoration="underline" fill="#222">${i + 1}</text>`;
+  });
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${round(width)}" height="${round(height)}" viewBox="${[left, top, width, height].map(round).join(' ')}">
+${shapes.join('\n')}
+</svg>
+`;
+}
+
+function drawFace(face, points, turn, className) {
+  const angle = labelAngle(net.solid, face, turn);
+  const size = labelSize(net.faces[face].points);
+  const g = element('g', { class: `face ${className}`, 'data-face': face }, board);
+  element('polygon', { points: pointList(points), fill: faceColor(face) }, g);
+  const c = center(points);
+  const label = element('text', {
+    transform: `translate(${c.x} ${c.y}) rotate(${angle * 180 / Math.PI})`,
+    'font-size': size,
+  }, g);
+  label.textContent = face + 1;
+}
+
+// The box around points given as {x, y}, with a margin.
+function boundingBox(points) {
+  const { left, top, right, bottom } = bounds(points.map(p => [p.x, p.y]));
+  return { left: left - MARGIN, top: top - MARGIN, right: right + MARGIN, bottom: bottom + MARGIN };
+}
+
+// The box around both boxes.
+const union = (a, b) => ({
+  left: Math.min(a.left, b.left), top: Math.min(a.top, b.top),
+  right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom),
+});
+
+function applyView({ left, top, right, bottom }) {
+  board.setAttribute('viewBox', `${left} ${top} ${right - left} ${bottom - top}`);
+}
+
+// Shows the box at once.
+function setView(box) {
+  stopZooming?.();
+  applyView(box);
+}
+
+// Glides to the box. CSS transitions cannot animate a viewBox, so this is done
+// frame by frame.
+function zoomTo(box) {
+  stopZooming?.();
+  const { x, y, width, height } = board.viewBox.baseVal;
+  const from = { left: x, top: y, right: x + width, bottom: y + height };
+  stopZooming = animate(ZOOM_TIME, t => {
+    const eased = t * t * (3 - 2 * t);
+    applyView(Object.fromEntries(Object.keys(box)
+      .map(side => [side, from[side] + (box[side] - from[side]) * eased])));
+    // The pointer may be still while the board moves under it.
+    const drag = dragged();
+    if (drag) {
+      drag.pos = dragPosition(drag.pointer, drag.grab);
+      render();
+    }
+  });
+}
+
+const boxes = new WeakMap(); // by net, as it is needed on every animation frame
+
+// Room for the flat net and every spot an end face can be dropped on.
+function flatBox() {
+  if (!boxes.has(net)) {
+    const ends = net.faces.flatMap((_, i) => (isLeaf(net, i) ? dropTargets(net, i) : []));
+    boxes.set(net, boundingBox([...net.faces, ...ends].flatMap(f => scaled(f.points))));
+  }
+  return boxes.get(net);
+}
+
+// Zooms out, if need be, so that every spot of a dragged branch is in view.
+function makeRoom(targets) {
+  const flat = flatBox();
+  if (!targets.length) return;
+  const spots = boundingBox(targets.flatMap(t => [...t.moved.values()])
+    .flatMap(f => scaled(f.points)));
+  zoomTo(union(flat, spots));
+}
+
+// Turns the partly folded net so that its depth becomes visible.
+function tilt([x, y, z]) {
+  const yaw = 0.6 * amount, pitch = -0.5 * amount;
+  const x1 = x * Math.cos(yaw) + z * Math.sin(yaw);
+  const z1 = z * Math.cos(yaw) - x * Math.sin(yaw);
+  return [x1, y * Math.cos(pitch) - z1 * Math.sin(pitch), y * Math.sin(pitch) + z1 * Math.cos(pitch)];
+}
+
+// Draws the net partly or fully folded, farthest faces first.
+function renderFolded() {
+  const place = foldNet(net, amount);
+  const position = (i, [x, y]) => tilt(place[i]([x, y, 0]));
+  const corners = net.faces.flatMap((f, i) => f.points.map(p => position(i, p)));
+  const middle = centroid(corners);
+  // Turning is undone gradually as the solid unfolds, so the flat net is upright.
+  const turn = spinner(spin, amount);
+  const faces = net.faces.map((f, i) => {
+    const project = p => {
+      const [px, py, depth] = add(turn(sub(position(i, p), middle)), middle);
+      return { x: px * SCALE, y: py * SCALE, depth };
+    };
+    const points = f.points.map(project);
+    const depth = points.reduce((s, p) => s + p.depth, 0) / points.length;
+    return { i, project, points, depth, angle: labelAngle(net.solid, i, f.turn) };
+  });
+
+  for (const { i, project, points, angle } of faces.sort((a, b) => b.depth - a.depth)) {
+    const flat = centroid(net.faces[i].points);
+    // How one step right and one step down on the flat face appear on screen.
+    const origin = project(flat);
+    const right = project([flat[0] + 1, flat[1]]);
+    const down = project([flat[0], flat[1] + 1]);
+    const matrix = [right.x - origin.x, right.y - origin.y, down.x - origin.x, down.y - origin.y]
+      .map(v => v / SCALE);
+    const inside = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0; // seen from behind
+    // On the closed solid the front faces hide these completely. Skipping them
+    // avoids glitches from drawing in order of depth.
+    if (inside && amount === 1) continue;
+
+    const g = element('g', { class: 'face' }, board);
+    element('polygon', { points: pointList(points), fill: faceColor(i, inside ? 55 : 74) }, g);
+    if (inside) continue;
+    const label = element('text', {
+      transform: `matrix(${matrix} ${origin.x} ${origin.y}) rotate(${angle * 180 / Math.PI})`,
+      'font-size': labelSize(net.faces[i].points),
+    }, g);
+    label.textContent = i + 1;
+  }
+
+  // Zoom smoothly from the flat view to a square around the solid that is big
+  // enough for any rotation, never cutting anything off on the way.
+  const radius = Math.max(...corners.map(p => distance(p, middle)));
+  const x = middle[0] * SCALE, y = middle[1] * SCALE, reach = radius * SCALE + MARGIN;
+  const around = { left: x - reach, top: y - reach, right: x + reach, bottom: y + reach };
+  const flat = flatBox();
+  const now = boundingBox(faces.flatMap(f => f.points));
+  const mix = side => flat[side] + (around[side] - flat[side]) * amount;
+  setView(union({ left: mix('left'), top: mix('top'), right: mix('right'), bottom: mix('bottom') }, now));
+}
+
+// The drop target under the mouse pointer. Targets can overlap each other, so
+// the one whose middle is closest wins.
+function hoveredTarget(drag) {
+  const pointer = { x: drag.pos.x + drag.grab.x, y: drag.pos.y + drag.grab.y };
+  const offCenter = t => {
+    const c = center(scaled(t.points));
+    return Math.hypot(c.x - pointer.x, c.y - pointer.y);
+  };
+  return drag.targets.filter(t => contains(scaled(t.points), pointer))
+    .sort((a, b) => offCenter(a) - offCenter(b))[0];
+}
+
+function render() {
+  board.replaceChildren();
+  if (amount > 0) {
+    renderFolded();
+    return;
+  }
+  const drag = dragged();
+  const middle = middleFace(net);
+  net.faces.forEach((f, i) => {
+    if (drag?.branch.includes(i)) return;
+    drawFace(i, scaled(f.points), f.turn, i === middle ? '' : 'draggable');
+  });
+  if (!drag) {
+    for (const edge of glue ?? []) {
+      const [a, b] = sideEnds(edge);
+      element('line', { class: 'glue', x1: a.x, y1: a.y, x2: b.x, y2: b.y }, board);
+    }
+    return;
+  }
+
+  const hovered = hoveredTarget(drag);
+  // Each dashed spot is where the grabbed face can go; the one under the pointer
+  // also shows where the rest of its branch would end up.
+  if (hovered) {
+    for (const [i, f] of hovered.moved) drawFace(i, scaled(f.points), f.turn, 'preview');
+  }
+  for (const t of drag.targets) {
+    element('polygon', { class: 'target', points: pointList(scaled(t.points)) }, board);
+  }
+  const c = center(scaled(net.faces[drag.face].points));
+  for (const i of drag.branch) {
+    const shifted = scaled(net.faces[i].points)
+      .map(p => ({ x: p.x - c.x + drag.pos.x, y: p.y - c.y + drag.pos.y }));
+    drawFace(i, shifted, net.faces[i].turn, 'dragging');
+  }
+}
+
+// The two ends of one side of a face in the flat net.
+function sideEnds({ face, side }) {
+  const points = scaled(net.faces[face].points);
+  return [points[side], points[(side + 1) % points.length]];
+}
+
+function distanceToSide(p, edge) {
+  const [a, b] = sideEnds(edge);
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const along = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - a.x - along * dx, p.y - a.y - along * dy);
+}
+
+// The pair with a loose edge within a few screen pixels of the pointer, if any.
+function glueAt(event) {
+  const p = toBoard(event);
+  let best = null;
+  let reach = 10 / board.getScreenCTM().a;
+  for (const pair of gluePairs(net)) {
+    for (const edge of pair) {
+      const distance = distanceToSide(p, edge);
+      if (distance < reach) [best, reach] = [pair, distance];
+    }
+  }
+  return best;
+}
+
+function setGlue(pair) {
+  if (String(pair?.map(e => [e.face, e.side])) === String(glue?.map(e => [e.face, e.side]))) return;
+  glue = pair;
+  render();
+}
+
+function showInfo(name) {
+  const { faces, edges, vertices, sides } = stats(name);
+  const shapes = {
+    3: 'triangle', 4: 'square', 5: 'pentagon', 6: 'hexagon', 7: 'heptagon',
+    8: 'octagon', 9: 'enneagon', 10: 'decagon',
+  };
+  // The four-sided faces of Catalan solids are rhombi or kites.
+  if (GROUPS.Catalan.includes(name)) shapes[4] = 'quadrilateral';
+  const kinds = Object.entries(sides)
+    .map(([n, count]) => `${count} ${shapes[n]}${count > 1 ? 's' : ''}`);
+  const rows = [['Faces', faces], ['Edges', edges], ['Vertices', vertices]];
+  info.replaceChildren(
+    ...rows.map(([label, value]) => paragraph(`${label}: ${value}`)),
+    paragraph(kinds.join(', ')),
+  );
+}
+
+function paragraph(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  return p;
+}
+
+function setAmount(value) {
+  amount = value;
+  slider.value = Math.round(value * 100);
+  amountLabel.textContent = `${slider.value}%`;
+  hint.textContent = amount === 0
+    ? 'Drag a face, with all that hangs from it, onto a dashed spot. Point at an edge to see what it glues to.'
+    : amount === 1 ? 'Drag to rotate the solid.' : 'Slide back to 0% to move faces.';
+  board.classList.toggle('turnable', amount === 1);
+  resetGesture();
+  if (amount === 0) setView(flatBox());
+  render();
+}
+
+function stop() {
+  stopPlaying?.();
+  stopPlaying = null;
+  play.textContent = 'Play';
+}
+
+// Folds from where the slider is, or from flat if already folded.
+function start() {
+  const from = amount === 1 ? 0 : amount;
+  play.textContent = 'Pause';
+  stopPlaying = animate((1 - from) * PLAY_TIME, t => {
+    setAmount(from * (1 - t) + t);
+    if (t === 1) stop();
+  });
+}
+
+// A net is written to the URL as `solid` if untouched, otherwise as
+// `solid/hinges/turn`: one bit for each edge of the solid saying whether it is a
+// hinge, in base64, and the rotation of the first face in degrees.
+
+const slug = name => name.replaceAll(' ', '-');
+
+// Every edge of a solid, as the pair of faces it separates, in a fixed order.
+const edgesOf = name => SOLIDS[name].neighbors
+  .flatMap((others, a) => others.filter(b => b > a).sort((x, y) => x - y).map(b => [a, b]));
+
+function toBase64(bits) {
+  const bytes = new Uint8Array(Math.ceil(bits.length / 8));
+  bits.forEach((bit, i) => {
+    if (bit) bytes[i >> 3] |= 1 << (i % 8);
+  });
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+function writeNet(net) {
+  const hinged = new Set(net.hinges.map(h => edgeKey(...h)));
+  const bits = edgesOf(net.solid).map(edge => hinged.has(edgeKey(...edge)));
+  const degrees = net.faces[0].turn * 180 / Math.PI;
+  const turn = Number((((degrees % 360) + 360) % 360).toFixed(4)) % 360;
+  return `${slug(net.solid)}/${toBase64(bits)}/${turn}`;
+}
+
+function encodeNet(net) {
+  const text = writeNet(net);
+  return text === writeNet(startNet(net.solid)) ? slug(net.solid) : text;
+}
+
+// Returns null if the text does not describe a net.
+function decodeNet(text) {
+  const [solid, hinges, turn, ...rest] = text.split('/');
+  const name = Object.keys(SOLIDS).find(n => slug(n) === solid);
+  if (!name || rest.length) return null;
+  if (hinges === undefined) return startNet(name);
+
+  const edges = edgesOf(name);
+  const length = Math.ceil(Math.ceil(edges.length / 8) * 4 / 3);
+  if (!/^[A-Za-z0-9_-]+$/.test(hinges) || hinges.length !== length) return null;
+  if (!/^\d+(\.\d+)?$/.test(turn ?? '')) return null;
+  const bytes = atob(hinges.replaceAll('-', '+').replaceAll('_', '/'));
+  const chosen = edges.filter((_, i) => bytes.charCodeAt(i >> 3) & (1 << (i % 8)));
+  return netFromHinges(name, chosen, Number(turn) * Math.PI / 180);
+}
+
+// Keeps the address bar pointing at what is shown, so that it can be shared.
+function saveToUrl() {
+  history.replaceState(null, '', `#${encodeNet(net)}`);
+}
+
+function setNet(next) {
+  net = nets[next.solid] = next;
+  saveToUrl();
+}
+
+// Shows the solid and layout named in the address bar, if there is one.
+function loadFromUrl() {
+  const shared = decodeNet(location.hash.slice(1));
+  if (shared) nets[shared.solid] = shared;
+  show(shared?.solid ?? net?.solid ?? 'cube');
+}
+
+function show(name) {
+  stop();
+  resetGesture();
+  spin = NO_SPIN;
+  net = nets[name] ??= startNet(name);
+  menu.value = name;
+  showInfo(name);
+  saveToUrl();
+  setView(flatBox());
+  render();
+}
+
+// Pointer position in board coordinates.
+function toBoard(event) {
+  return new DOMPoint(event.clientX, event.clientY).matrixTransform(board.getScreenCTM().inverse());
+}
+
+// Where the dragged face's center is, given where inside the face it was grabbed.
+function dragPosition(event, grab) {
+  const p = toBoard(event);
+  return { x: p.x - grab.x, y: p.y - grab.y };
+}
+
+// The spot the grabbed branch came from, offered so it can be put back.
+function home(face) {
+  const moved = new Map(branch(net, face).map(i => [i, net.faces[i]]));
+  return { points: net.faces[face].points, moved };
+}
+
+board.addEventListener('pointerdown', event => {
+  if (gesture || event.button !== 0) return;
+  if (amount === 1) {
+    event.preventDefault();
+    gesture = { type: 'turn', pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    board.setPointerCapture(event.pointerId);
+    return;
+  }
+  const group = event.target.closest('.draggable');
+  if (!group) return;
+  event.preventDefault();
+  glue = null;
+  const face = Number(group.dataset.face);
+  const p = toBoard(event);
+  const c = center(scaled(net.faces[face].points));
+  const grab = { x: p.x - c.x, y: p.y - c.y };
+  gesture = {
+    type: 'drag',
+    face,
+    branch: branch(net, face),
+    pointerId: event.pointerId,
+    grab,
+    pos: dragPosition(event, grab),
+    pointer: { clientX: event.clientX, clientY: event.clientY },
+    targets: [home(face), ...dropTargets(net, face)],
+  };
+  // Capture on the board, which survives re-rendering, so that a release
+  // outside the window still reaches us.
+  board.setPointerCapture(event.pointerId);
+  makeRoom(gesture.targets);
+  render();
+});
+
+board.addEventListener('pointerleave', () => setGlue(null));
+
+board.addEventListener('pointermove', event => {
+  if (!gesture) {
+    if (amount === 0) setGlue(glueAt(event));
+    return;
+  }
+  if (event.pointerId !== gesture.pointerId) return;
+  if (gesture.type === 'turn') {
+    spin = dragSpin(spin, event.clientX - gesture.x, event.clientY - gesture.y);
+    gesture = { ...gesture, x: event.clientX, y: event.clientY };
+  } else {
+    gesture.pointer = { clientX: event.clientX, clientY: event.clientY };
+    gesture.pos = dragPosition(event, gesture.grab);
+  }
+  render();
+});
+
+board.addEventListener('pointerup', event => {
+  if (event.pointerId !== gesture?.pointerId) return;
+  if (gesture.type === 'turn') {
+    gesture = null;
+    return;
+  }
+  if (event.button !== 0) return;
+  const drag = gesture;
+  drag.pos = dragPosition(event, drag.grab);
+  const target = hoveredTarget(drag);
+  // The home spot has no `onto`, as dropping there changes nothing.
+  const moved = target?.onto !== undefined ? applyTarget(net, target) : null;
+  gesture = null;
+  if (moved) setNet(moved);
+  zoomTo(flatBox());
+  render();
+});
+
+function cancelGesture(event) {
+  if (event.pointerId !== gesture?.pointerId) return;
+  const wasDrag = dragged();
+  gesture = null;
+  if (!wasDrag) return;
+  zoomTo(flatBox());
+  render();
+}
+board.addEventListener('pointercancel', cancelGesture);
+board.addEventListener('lostpointercapture', cancelGesture);
+
+const capitalized = text => text[0].toUpperCase() + text.slice(1);
+for (const [label, names] of Object.entries(GROUPS)) {
+  const group = menu.appendChild(document.createElement('optgroup'));
+  group.label = label.endsWith('s') ? label : `${label} solids`;
+  names.forEach((name, i) => {
+    const number = label === 'Johnson' ? `J${i + 1} ` : '';
+    group.appendChild(new Option(number + capitalized(name), name));
+  });
+}
+menu.addEventListener('change', () => show(menu.value));
+random.addEventListener('click', () => {
+  resetGesture();
+  setNet(randomNet(net));
+  if (amount === 0) zoomTo(flatBox());
+  render();
+});
+download.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([netSvg(net, { plain: !colored.checked })], { type: 'image/svg+xml' }));
+  link.download = `${net.solid.replaceAll(' ', '-')}-net.svg`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+slider.addEventListener('input', () => {
+  stop();
+  setAmount(slider.value / 100);
+});
+colored.addEventListener('change', () => board.classList.toggle('plain', !colored.checked));
+play.addEventListener('click', () => (stopPlaying ? stop() : start()));
+window.addEventListener('hashchange', loadFromUrl);
+loadFromUrl();
