@@ -471,7 +471,7 @@ function setAmount(value) {
   slider.value = Math.round(value * 100);
   amountLabel.textContent = `${slider.value}%`;
   hint.textContent = amount === 0
-    ? 'Drag a face, with all that hangs from it, onto a dashed spot. Point at an edge to see what it glues to.'
+    ? 'Drag and drop a polygon onto a dashed spot. Point at an edge to see what it glues to.'
     : amount === 1 ? 'Drag to rotate the solid.' : 'Slide back to 0% to move faces.';
   board.classList.toggle('turnable', amount === 1);
   resetGesture();

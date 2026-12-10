@@ -19,7 +19,8 @@
   .glue { stroke: #d6006c; stroke-width: 6px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   /* Lets clicks through to the board except on the button. */
   .side { position: fixed; left: 12px; bottom: 72px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; pointer-events: none; }
-  .side button, .side label { pointer-events: auto; font-size: 14px; }
+  .side button, .side label, .side a { pointer-events: auto; font-size: 14px; }
+  .side a { color: #555; align-self: flex-start; }
   .side label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
   /* Edges only, for printing. */
   .plain .face polygon { fill: #fff; }
@@ -40,12 +41,13 @@
 </head>
 <body>
 <nav><select id="solids" aria-label="Solid"></select></nav>
-<p id="hint">Drag a face, with all that hangs from it, onto a dashed spot. Point at an edge to see what it glues to.</p>
+<p id="hint">Drag and drop a polygon onto a dashed spot. Point at an edge to see what it glues to.</p>
 <div class="side">
   <button id="random" type="button">Randomize net</button>
   <aside id="info" aria-label="About this solid"></aside>
-  <button id="download" type="button">Download SVG</button>
   <label><input id="colored" type="checkbox" checked autocomplete="off"> Colors and numbers</label>
+  <button id="download" type="button">Download SVG</button>
+  <a href="https://github.com/erdos/polyhedra" target="_blank" rel="noopener">Source code</a>
 </div>
 <svg id="board" preserveAspectRatio="xMidYMid meet"></svg>
 <div class="fold">
