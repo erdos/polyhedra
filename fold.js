@@ -444,6 +444,17 @@ function middleFace(net) {
   return Math.min(...ends);
 }
 
+// The same affine map as `f`, worked out once so that applying it costs the same however `f` was built.
+function affine(f) {
+  const o = f([0, 0, 0]);
+  const [i, j, k] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(e => sub(f(e), o));
+  return ([x, y, z]) => [
+    o[0] + i[0] * x + j[0] * y + k[0] * z,
+    o[1] + i[1] * x + j[1] * y + k[1] * z,
+    o[2] + i[2] * x + j[2] * y + k[2] * z,
+  ];
+}
+
 // Folds the net by `amount`, from 0 (flat) to 1 (closed solid). Returns for each
 // face a function taking a point [x, y, 0] of the flat net to its place in 3D.
 // One face stays put; the others fold away from the viewer, towards +z.
@@ -460,7 +471,7 @@ function foldNet(net, amount) {
     // At full fold the faces are turned by the angle between their normals.
     const bend = Math.acos(dot(faces[parent].normal, faces[child].normal));
     const swing = rotation(axis, away * bend * amount);
-    place[child] = p => place[parent](add(a, swing(sub(p, a))));
+    place[child] = affine(p => place[parent](add(a, swing(sub(p, a)))));
     return true;
   });
   return place;

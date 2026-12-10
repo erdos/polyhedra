@@ -227,11 +227,15 @@ function makeRoom(targets) {
 }
 
 // Turns the partly folded net so that its depth becomes visible.
-function tilt([x, y, z]) {
+function tilter(amount) {
   const yaw = 0.6 * amount, pitch = -0.5 * amount;
-  const x1 = x * Math.cos(yaw) + z * Math.sin(yaw);
-  const z1 = z * Math.cos(yaw) - x * Math.sin(yaw);
-  return [x1, y * Math.cos(pitch) - z1 * Math.sin(pitch), y * Math.sin(pitch) + z1 * Math.cos(pitch)];
+  const cosYaw = Math.cos(yaw), sinYaw = Math.sin(yaw);
+  const cosPitch = Math.cos(pitch), sinPitch = Math.sin(pitch);
+  return ([x, y, z]) => {
+    const x1 = x * cosYaw + z * sinYaw;
+    const z1 = z * cosYaw - x * sinYaw;
+    return [x1, y * cosPitch - z1 * sinPitch, y * sinPitch + z1 * cosPitch];
+  };
 }
 
 const LIGHT = unit([-0.4, -0.6, -0.7]); // towards the lamp: left, up and in front
@@ -242,25 +246,54 @@ function shade(normal) {
   return 52 + 33 * Math.max(0, towardsViewer * dot(unit(normal), LIGHT));
 }
 
+let foldedNodes = null; // {net, faces: [{g, polygon, label}]}, reused from frame to frame
+
+function buildFoldedNodes() {
+  scene.replaceChildren();
+  const faces = net.faces.map((f, i) => {
+    const g = element('g', { class: 'face' }, scene);
+    const polygon = element('polygon', {}, g);
+    const label = element('text', { 'font-size': labelSize(f.points) }, g);
+    label.textContent = i + 1;
+    return { g, polygon, label };
+  });
+  return { net, faces };
+}
+
+// Moves the nodes into the given order, touching only those out of place.
+function reorder(nodes) {
+  let next = scene.firstChild;
+  for (const node of nodes) {
+    if (node === next) next = next.nextSibling;
+    else scene.insertBefore(node, next);
+  }
+}
+
 // Draws the net partly or fully folded, farthest faces first.
 function renderFolded() {
+  if (foldedNodes?.net !== net) foldedNodes = buildFoldedNodes();
   const place = foldNet(net, amount);
+  const tilt = tilter(amount);
   const position = (i, [x, y]) => tilt(place[i]([x, y, 0]));
-  const corners = net.faces.flatMap((f, i) => f.points.map(p => position(i, p)));
+  const positions = net.faces.map((f, i) => f.points.map(p => position(i, p)));
+  const corners = positions.flat();
   const middle = centroid(corners);
   // Turning is undone gradually as the solid unfolds, so the flat net is upright.
   const turn = spinner(spin, amount);
   const faces = net.faces.map((f, i) => {
-    const project = p => {
-      const [px, py, depth] = add(turn(sub(position(i, p), middle)), middle);
+    const onScreen = q => {
+      const [px, py, depth] = add(turn(sub(q, middle)), middle);
       return { x: px * SCALE, y: py * SCALE, depth };
     };
-    const points = f.points.map(project);
+    const project = p => onScreen(position(i, p));
+    const points = positions[i].map(onScreen);
     const depth = points.reduce((s, p) => s + p.depth, 0) / points.length;
     return { i, project, points, depth, angle: labelAngle(net.solid, i, f.turn) };
   });
 
-  for (const { i, project, points, angle } of faces.sort((a, b) => b.depth - a.depth)) {
+  faces.sort((a, b) => b.depth - a.depth);
+  reorder(faces.map(f => foldedNodes.faces[f.i].g));
+  for (const { i, project, points, angle } of faces) {
     const flat = centroid(net.faces[i].points);
     // How one step right and one step down on the flat face appear on screen.
     const origin = project(flat);
@@ -269,21 +302,19 @@ function renderFolded() {
     const matrix = [right.x - origin.x, right.y - origin.y, down.x - origin.x, down.y - origin.y]
       .map(v => v / SCALE);
     const inside = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0; // seen from behind
-    // On the closed solid the front faces hide these completely. Skipping them
-    // avoids glitches from drawing in order of depth.
-    if (inside && amount === 1) continue;
+    const { g, polygon, label } = foldedNodes.faces[i];
+    // On the closed solid the front faces hide these completely. Skipping them avoids glitches from drawing in order of depth.
+    const hidden = inside && amount === 1;
+    g.setAttribute('display', hidden ? 'none' : 'inline');
+    if (hidden) continue;
 
     const step = p => [(p.x - origin.x) / SCALE, (p.y - origin.y) / SCALE, p.depth - origin.depth];
     // Fades in while folding, so the flat net keeps its even colors.
     const lightness = 74 + amount * (shade(cross(step(right), step(down))) - 74) - (inside ? 19 * amount : 0);
-    const g = element('g', { class: 'face' }, scene);
-    element('polygon', { points: pointList(points), fill: faceColor(i, lightness) }, g);
-    if (inside) continue;
-    const label = element('text', {
-      transform: `matrix(${matrix} ${origin.x} ${origin.y}) rotate(${angle * 180 / Math.PI})`,
-      'font-size': labelSize(net.faces[i].points),
-    }, g);
-    label.textContent = i + 1;
+    polygon.setAttribute('points', pointList(points));
+    polygon.setAttribute('fill', faceColor(i, lightness));
+    label.setAttribute('display', inside ? 'none' : 'inline');
+    if (!inside) label.setAttribute('transform', `matrix(${matrix} ${origin.x} ${origin.y}) rotate(${angle * 180 / Math.PI})`);
   }
 
   // Zoom smoothly from the flat view to a square around the solid that is big
@@ -310,13 +341,14 @@ function hoveredTarget(drag) {
 }
 
 function render() {
-  scene.replaceChildren();
   const drag = dragged();
   if (!drag) held.replaceChildren();
   if (amount > 0) {
     renderFolded();
     return;
   }
+  foldedNodes = null;
+  scene.replaceChildren();
   const middle = middleFace(net);
   net.faces.forEach((f, i) => {
     if (drag?.branch.includes(i)) return;

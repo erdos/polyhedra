@@ -29,7 +29,8 @@
   @media (max-width: 700px) { .side { position: static; align-self: center; margin-top: 4px; } }
   #board { flex: 1; min-height: 0; width: 100%; touch-action: none; user-select: none; }
   .face polygon { stroke: #222; stroke-width: 2; stroke-linejoin: round; }
-  .face text { font-weight: 600; text-anchor: middle; text-decoration: underline; dominant-baseline: central; fill: #222; }
+  /* geometricPrecision stops text being laid out again on every zoom step, which made folding slow. */
+  .face text { text-rendering: geometricPrecision; font-weight: 600; text-anchor: middle; text-decoration: underline; dominant-baseline: central; fill: #222; }
   .draggable { cursor: grab; }
   .dragging { cursor: grabbing; opacity: 0.85; }
   .ghost { transition: transform 0.2s ease; }
