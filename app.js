@@ -47,7 +47,7 @@ const download = document.getElementById('download');
 const colored = document.getElementById('colored');
 const random = document.getElementById('random');
 const play = document.getElementById('play');
-const PLAY_TIME = 2500; // milliseconds to fold all the way
+const PLAY_TIME = 2500; // milliseconds to fold or unfold all the way
 const ZOOM_TIME = 300;
 const nets = {}; // each solid keeps its layout while the page is open
 let net;
@@ -420,23 +420,28 @@ function setAmount(value) {
   board.classList.toggle('turnable', amount === 1);
   resetGesture();
   if (amount === 0) setView(flatBox());
+  labelPlay();
   render();
 }
 
 function stop() {
   stopPlaying?.();
   stopPlaying = null;
-  play.textContent = 'Play';
+  labelPlay();
 }
 
-// Folds from where the slider is, or from flat if already folded.
+function labelPlay() {
+  play.textContent = stopPlaying ? 'Pause' : amount === 0 ? 'Fold' : 'Unfold';
+}
+
+// Folds a flat net, otherwise unfolds from wherever the slider is.
 function start() {
-  const from = amount === 1 ? 0 : amount;
-  play.textContent = 'Pause';
-  stopPlaying = animate((1 - from) * PLAY_TIME, t => {
-    setAmount(from * (1 - t) + t);
+  const from = amount, to = amount === 0 ? 1 : 0;
+  stopPlaying = animate(Math.abs(to - from) * PLAY_TIME, t => {
+    setAmount(from * (1 - t) + to * t);
     if (t === 1) stop();
   });
+  labelPlay();
 }
 
 // A net is written to the URL as `solid` if untouched, otherwise as
