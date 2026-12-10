@@ -234,6 +234,14 @@ function tilt([x, y, z]) {
   return [x1, y * Math.cos(pitch) - z1 * Math.sin(pitch), y * Math.sin(pitch) + z1 * Math.cos(pitch)];
 }
 
+const LIGHT = unit([-0.4, -0.6, -0.7]); // towards the lamp: left, up and in front
+
+// Lightness of a face from the angle its visible side makes with the light.
+function shade(normal) {
+  const towardsViewer = normal[2] > 0 ? -1 : 1;
+  return 52 + 33 * Math.max(0, towardsViewer * dot(unit(normal), LIGHT));
+}
+
 // Draws the net partly or fully folded, farthest faces first.
 function renderFolded() {
   const place = foldNet(net, amount);
@@ -265,8 +273,11 @@ function renderFolded() {
     // avoids glitches from drawing in order of depth.
     if (inside && amount === 1) continue;
 
+    const step = p => [(p.x - origin.x) / SCALE, (p.y - origin.y) / SCALE, p.depth - origin.depth];
+    // Fades in while folding, so the flat net keeps its even colors.
+    const lightness = 74 + amount * (shade(cross(step(right), step(down))) - 74) - (inside ? 19 * amount : 0);
     const g = element('g', { class: 'face' }, scene);
-    element('polygon', { points: pointList(points), fill: faceColor(i, inside ? 55 : 74) }, g);
+    element('polygon', { points: pointList(points), fill: faceColor(i, lightness) }, g);
     if (inside) continue;
     const label = element('text', {
       transform: `matrix(${matrix} ${origin.x} ${origin.y}) rotate(${angle * 180 / Math.PI})`,
