@@ -2,6 +2,8 @@
 
 Rearrange the net of a polyhedron and watch it fold into the solid.
 
+**[Try it online](https://erdos.github.io/polyhedra/)**
+
 Includes the Platonic, Archimedean, Catalan and Johnson solids, prisms and antiprisms.
 
 Drag the faces to make a new net. Fold the net with the slider (then you can rotate the solid in 3D).
