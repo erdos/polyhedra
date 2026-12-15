@@ -36,6 +36,7 @@ function spinner([w, x, y, z], fraction = 1) {
 
 const SCALE = 100; // board units per edge length
 const MARGIN = 0.25 * SCALE;
+const PERSPECTIVE = 0.12;
 
 const board = document.getElementById('board');
 const menu = document.getElementById('solids');
@@ -269,6 +270,13 @@ function reorder(nodes) {
   }
 }
 
+function projectPoint(q, middle, radius, amount) {
+  const [x, y, z] = sub(q, middle);
+  const k = radius ? PERSPECTIVE * amount / radius : 0;
+  const zoom = 1 / (1 + k * z);
+  return { x: (middle[0] + x * zoom) * SCALE, y: (middle[1] + y * zoom) * SCALE, depth: z };
+}
+
 // Draws the net partly or fully folded, farthest faces first.
 function renderFolded() {
   if (foldedNodes?.net !== net) foldedNodes = buildFoldedNodes();
@@ -278,13 +286,12 @@ function renderFolded() {
   const positions = net.faces.map((f, i) => f.points.map(p => position(i, p)));
   const corners = positions.flat();
   const middle = centroid(corners);
+  const radius = Math.max(...corners.map(p => distance(p, middle)));
   // Turning is undone gradually as the solid unfolds, so the flat net is upright.
   const turn = spinner(spin, amount);
+  const inView = q => add(turn(sub(q, middle)), middle);
+  const onScreen = q => projectPoint(inView(q), middle, radius, amount);
   const faces = net.faces.map((f, i) => {
-    const onScreen = q => {
-      const [px, py, depth] = add(turn(sub(q, middle)), middle);
-      return { x: px * SCALE, y: py * SCALE, depth };
-    };
     const project = p => onScreen(position(i, p));
     const points = positions[i].map(onScreen);
     const depth = points.reduce((s, p) => s + p.depth, 0) / points.length;
@@ -293,14 +300,15 @@ function renderFolded() {
 
   faces.sort((a, b) => b.depth - a.depth);
   reorder(faces.map(f => foldedNodes.faces[f.i].g));
+  const eps = 0.01;
   for (const { i, project, points, angle } of faces) {
     const flat = centroid(net.faces[i].points);
     // How one step right and one step down on the flat face appear on screen.
     const origin = project(flat);
-    const right = project([flat[0] + 1, flat[1]]);
-    const down = project([flat[0], flat[1] + 1]);
+    const right = project([flat[0] + eps, flat[1]]);
+    const down = project([flat[0], flat[1] + eps]);
     const matrix = [right.x - origin.x, right.y - origin.y, down.x - origin.x, down.y - origin.y]
-      .map(v => v / SCALE);
+      .map(v => v / (eps * SCALE));
     const inside = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0; // seen from behind
     const { g, polygon, label } = foldedNodes.faces[i];
     // On the closed solid the front faces hide these completely. Skipping them avoids glitches from drawing in order of depth.
@@ -308,9 +316,11 @@ function renderFolded() {
     g.setAttribute('display', hidden ? 'none' : 'inline');
     if (hidden) continue;
 
-    const step = p => [(p.x - origin.x) / SCALE, (p.y - origin.y) / SCALE, p.depth - origin.depth];
+    const v0 = inView(position(i, flat));
+    const vx = sub(inView(position(i, [flat[0] + 1, flat[1]])), v0);
+    const vy = sub(inView(position(i, [flat[0], flat[1] + 1])), v0);
     // Fades in while folding, so the flat net keeps its even colors.
-    const lightness = 74 + amount * (shade(cross(step(right), step(down))) - 74) - (inside ? 19 * amount : 0);
+    const lightness = 74 + amount * (shade(cross(vx, vy)) - 74) - (inside ? 19 * amount : 0);
     polygon.setAttribute('points', pointList(points));
     polygon.setAttribute('fill', faceColor(i, lightness));
     label.setAttribute('display', inside ? 'none' : 'inline');
@@ -319,8 +329,9 @@ function renderFolded() {
 
   // Zoom smoothly from the flat view to a square around the solid that is big
   // enough for any rotation, never cutting anything off on the way.
-  const radius = Math.max(...corners.map(p => distance(p, middle)));
-  const x = middle[0] * SCALE, y = middle[1] * SCALE, reach = radius * SCALE + MARGIN;
+  const p = PERSPECTIVE * amount;
+  const x = middle[0] * SCALE, y = middle[1] * SCALE;
+  const reach = radius * SCALE / Math.sqrt(1 - p * p) + MARGIN;
   const around = { left: x - reach, top: y - reach, right: x + reach, bottom: y + reach };
   const flat = flatBox();
   const now = boundingBox(faces.flatMap(f => f.points));

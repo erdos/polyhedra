@@ -26,8 +26,9 @@ function loadApp() {
 }
 
 const app = loadApp();
-const { encodeNet, netSvg, dragSpin, spinner } = app;
+const { encodeNet, netSvg, dragSpin, spinner, projectPoint } = app;
 const NO_SPIN = vm.runInContext('NO_SPIN', app);
+const SCALE = vm.runInContext('SCALE', app);
 // Copied, so that its arrays compare equal to ones made here.
 const decodeNet = text => JSON.parse(JSON.stringify(app.decodeNet(text)));
 
@@ -137,4 +138,25 @@ test('a fraction of a spin turns only part of the way', () => {
   const half = Math.SQRT1_2;
   close(spinner(dragSpin(NO_SPIN, QUARTER, 0), 0.5)(FRONT), [half, 0, -half]);
   close(spinner(dragSpin(NO_SPIN, QUARTER, 0), 0)(FRONT), FRONT);
+});
+
+test('projection is orthographic when flat and perspective when folded', () => {
+  const middle = [1, 2, 3];
+  const radius = 2;
+  const near = [2, 4, 2];
+  const far = [2, 4, 4];
+
+  const flatNear = projectPoint(near, middle, radius, 0);
+  const flatFar = projectPoint(far, middle, radius, 0);
+  assert.strictEqual(flatNear.x, 2 * SCALE);
+  assert.strictEqual(flatNear.y, 4 * SCALE);
+  assert.strictEqual(flatFar.x, flatNear.x);
+  assert.strictEqual(flatFar.y, flatNear.y);
+
+  const foldedNear = projectPoint(near, middle, radius, 1);
+  const foldedFar = projectPoint(far, middle, radius, 1);
+  assert.ok(foldedNear.x > flatNear.x);
+  assert.ok(foldedNear.y > flatNear.y);
+  assert.ok(foldedFar.x < flatFar.x);
+  assert.ok(foldedFar.y < flatFar.y);
 });
