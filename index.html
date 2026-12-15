@@ -40,7 +40,11 @@
 </style>
 </head>
 <body>
-<nav><select id="solids" aria-label="Solid"></select></nav>
+<nav>
+  <button id="prev" type="button" aria-label="Previous solid">&larr;</button>
+  <select id="solids" aria-label="Solid"></select>
+  <button id="next" type="button" aria-label="Next solid">&rarr;</button>
+</nav>
 <p id="hint">Drag and drop a polygon onto a dashed spot. Point at an edge to see what it glues to.</p>
 <div class="side">
   <button id="random" type="button">Randomize net</button>

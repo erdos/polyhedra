@@ -40,6 +40,8 @@ const PERSPECTIVE = 0.12;
 
 const board = document.getElementById('board');
 const menu = document.getElementById('solids');
+const prevSolid = document.getElementById('prev');
+const nextSolid = document.getElementById('next');
 const slider = document.getElementById('fold');
 const amountLabel = document.getElementById('amount');
 const hint = document.getElementById('hint');
@@ -694,7 +696,15 @@ for (const [label, names] of Object.entries(GROUPS)) {
     group.appendChild(new Option(number + capitalized(name), name));
   });
 }
+function stepSolid(delta) {
+  const { options, selectedIndex } = menu;
+  if (!options.length) return;
+  show(options[(selectedIndex + delta + options.length) % options.length].value);
+}
+
 menu.addEventListener('change', () => show(menu.value));
+prevSolid.addEventListener('click', () => stepSolid(-1));
+nextSolid.addEventListener('click', () => stepSolid(1));
 random.addEventListener('click', () => {
   resetGesture();
   setNet(randomNet(net));
