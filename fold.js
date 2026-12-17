@@ -153,6 +153,40 @@ const CATALAN = [
   'deltoidal hexecontahedron', 'disdyakis triacontahedron', 'pentagonal hexecontahedron',
 ];
 
+// A 72 degree rhombohedron with both sharp corners cut at 1/PHI along the edges,
+// which puts all twelve corners on one sphere.
+function durer() {
+  const cos = Math.cos(Math.PI * 2 / 5);
+  const a = [1, 0, 0], b = [cos, Math.sqrt(1 - cos * cos), 0];
+  const y = (cos - cos * cos) / b[1];
+  const c = [cos, y, Math.sqrt(1 - cos * cos - y * y)];
+  const edges = [a, b, c];
+  const far = [0, 1, 2].map(k => a[k] + b[k] + c[k]);
+  const corners = edges.flatMap(e => [
+    e.map(v => v / PHI),
+    e,
+    far.map((v, k) => v - e[k] / PHI),
+    far.map((v, k) => v - e[k]),
+  ]);
+  return corners.map(p => sub(p, far.map(v => v / 2)));
+}
+
+function hullFaces(corners, length) {
+  const faces = new Map();
+  corners.forEach((p, i) => corners.forEach((q, j) => corners.forEach((r, k) => {
+    if (!(i < j && j < k)) return;
+    let normal = cross(sub(q, p), sub(r, p));
+    if (Math.hypot(...normal) < 1e-9) return;
+    normal = unit(normal);
+    if (dot(normal, p) < 0) normal = normal.map(v => -v);
+    const heights = corners.map(m => dot(normal, sub(m, p)));
+    if (heights.some(h => h > 1e-6)) return;
+    const members = corners.map((_, m) => m).filter(m => heights[m] > -1e-6);
+    if (!faces.has(String(members))) faces.set(String(members), { members, normal });
+  })));
+  return [...faces.values()].map(face => flatten(corners, inOrder(corners, face), face.normal, length));
+}
+
 const GROUPS = {
   Platonic: Object.keys(PLATONIC),
   Archimedean: Object.keys(ARCHIMEDEAN),
@@ -160,6 +194,7 @@ const GROUPS = {
   Johnson: Object.keys(johnson),
   Prisms: Object.keys(PRISMS),
   Antiprisms: Object.keys(ANTIPRISMS),
+  Other: ["Dürer's solid"],
 };
 
 // The faces of a convex solid whose edges all have the same length.
@@ -233,6 +268,7 @@ function dual(corners) {
 const BUILDERS = Object.fromEntries([
   ...Object.entries({ ...PLATONIC, ...ARCHIMEDEAN, ...johnson, ...PRISMS, ...ANTIPRISMS })
     .map(([name, corners]) => [name, () => regularSided(corners)]),
+  ["Dürer's solid", () => hullFaces(durer(), 1)],
   ...Object.values(ARCHIMEDEAN).map((corners, i) => [CATALAN[i], () => dual(corners)]),
 ]);
 

@@ -37,7 +37,7 @@ function assertValid(net) {
   }
   for (const i of ids(net)) {
     const p = net.faces[i].points;
-    if (!GROUPS.Catalan?.includes(net.solid)) { // their edges differ in length
+    if (!GROUPS.Catalan?.includes(net.solid) && !GROUPS.Other.includes(net.solid)) { // their edges differ in length
       p.forEach((a, k) => assert.ok(Math.abs(dist(a, p[(k + 1) % p.length]) - 1) < 1e-6, 'unit edges'));
     }
     for (let j = 0; j < i; j++) assert.ok(!overlap(p, net.faces[j].points), `faces ${i} and ${j} overlap`);
@@ -63,7 +63,7 @@ const ARCHIMEDEAN = {
 
 test('lists every family of solids', () => {
   assert.deepStrictEqual(Object.keys(GROUPS),
-    ['Platonic', 'Archimedean', 'Catalan', 'Johnson', 'Prisms', 'Antiprisms']);
+    ['Platonic', 'Archimedean', 'Catalan', 'Johnson', 'Prisms', 'Antiprisms', 'Other']);
   assert.deepStrictEqual(GROUPS.Platonic, Object.keys(EXPECTED));
   assert.deepStrictEqual(GROUPS.Archimedean, Object.keys(ARCHIMEDEAN));
   assert.strictEqual(GROUPS.Johnson.length, 92);
@@ -343,3 +343,17 @@ for (const name of Object.keys(SOLIDS)) {
     }));
   });
 }
+
+test("Dürer's solid has two triangles and six 72-108-126-126-108 pentagons", () => {
+  const name = "Dürer's solid";
+  assert.deepStrictEqual(stats(name), { faces: 8, edges: 18, vertices: 12, sides: { 3: 2, 5: 6 } });
+  const angles = SOLIDS[name].faces.filter(f => f.loop.length === 5).map(({ shape }) => shape.map((p, i) => {
+    const q = shape[(i + 1) % 5], r = shape[(i + 4) % 5];
+    const u = [q[0] - p[0], q[1] - p[1]], v = [r[0] - p[0], r[1] - p[1]];
+    return Math.round(Math.acos((u[0] * v[0] + u[1] * v[1]) / Math.hypot(...u) / Math.hypot(...v)) * 180 / Math.PI);
+  }));
+  for (const a of angles) {
+    const start = a.indexOf(72);
+    assert.deepStrictEqual([...a.slice(start), ...a.slice(0, start)], [72, 108, 126, 126, 108]);
+  }
+});

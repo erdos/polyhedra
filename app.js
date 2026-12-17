@@ -517,7 +517,7 @@ function start() {
 // `solid/hinges/turn`: one bit for each edge of the solid saying whether it is a
 // hinge, in base64, and the rotation of the first face in degrees.
 
-const slug = name => name.replaceAll(' ', '-');
+const slug = name => name.normalize('NFD').replace(/[\u0300-\u036f']/g, '').replaceAll(' ', '-');
 
 // Every edge of a solid, as the pair of faces it separates, in a fixed order.
 const edgesOf = name => SOLIDS[name].neighbors
